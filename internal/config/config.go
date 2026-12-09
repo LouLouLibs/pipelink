@@ -67,10 +67,18 @@ type Source struct {
 	Cache     string        `toml:"cache"`
 }
 
-// Target specifies where to link to.
+// Target modes: how a target is materialized.
+const (
+	ModeSymlink = "symlink" // default: the target is a symlink to the source
+	ModeCopy    = "copy"    // the target is a regular file, a copy of the source
+)
+
+// Target specifies where to link to. Mode is ModeSymlink or ModeCopy;
+// LoadConfig sets it to ModeSymlink when omitted.
 type Target struct {
 	Directory string        `toml:"directory"`
 	File      StringOrSlice `toml:"file"`
+	Mode      string        `toml:"mode"`
 }
 
 // Entry represents one link specification in the config.
@@ -95,7 +103,19 @@ func LoadConfig(path string) (map[string]Entry, error) {
 	// Default target.file to source.file (or, for remote entries, the
 	// basename of source.uri) when omitted
 	for name, e := range entries {
+		switch e.Target.Mode {
+		case "":
+			e.Target.Mode = ModeSymlink
+		case ModeSymlink, ModeCopy:
+		default:
+			return nil, fmt.Errorf("%s: target.mode must be %q or %q, got %q", name, ModeSymlink, ModeCopy, e.Target.Mode)
+		}
+		if e.Target.Mode == ModeCopy && e.Metadata.Type == "directory" {
+			return nil, fmt.Errorf("%s: target.mode = %q is not supported for type \"directory\"; use type \"files\" to copy individual files", name, ModeCopy)
+		}
+
 		if !e.Target.File.IsEmpty() {
+			entries[name] = e
 			continue
 		}
 		if !e.Source.File.IsEmpty() {

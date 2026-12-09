@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -211,5 +212,75 @@ directory = "input/13F"
 	}
 	if got := e.Target.File.Strings(); len(got) != 1 || got[0] != "holdings.parquet" {
 		t.Errorf("target.file should default to uri basename, got %v", got)
+	}
+}
+
+func modeTOML(typ, mode string) string {
+	s := `
+[ITEM.metadata]
+type = "` + typ + `"
+
+[ITEM.source]
+directory = "/src"
+file = "a.pdf"
+
+[ITEM.target]
+directory = "writing/img"
+`
+	if mode != "" {
+		s += `mode = "` + mode + `"` + "\n"
+	}
+	return s
+}
+
+func TestLoadConfig_TargetMode(t *testing.T) {
+	tests := []struct{ typ, mode, want string }{
+		{"file", "", ModeSymlink},
+		{"file", "symlink", ModeSymlink},
+		{"file", "copy", ModeCopy},
+		{"files", "copy", ModeCopy},
+		{"directory", "symlink", ModeSymlink},
+	}
+	for _, tt := range tests {
+		entries, err := LoadConfig(writeTempTOML(t, modeTOML(tt.typ, tt.mode)))
+		if err != nil {
+			t.Fatalf("type=%s mode=%q: unexpected error: %v", tt.typ, tt.mode, err)
+		}
+		if got := entries["ITEM"].Target.Mode; got != tt.want {
+			t.Errorf("type=%s mode=%q: got %q, want %q", tt.typ, tt.mode, got, tt.want)
+		}
+	}
+}
+
+func TestLoadConfig_TargetModeRemoteCopy(t *testing.T) {
+	content := `
+[PANEL.metadata]
+type = "remote"
+[PANEL.source]
+uri = "https://example.org/a.parquet"
+[PANEL.target]
+directory = "input"
+mode = "copy"
+`
+	entries, err := LoadConfig(writeTempTOML(t, content))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := entries["PANEL"].Target.Mode; got != ModeCopy {
+		t.Errorf("got %q, want %q", got, ModeCopy)
+	}
+}
+
+func TestLoadConfig_TargetModeInvalid(t *testing.T) {
+	_, err := LoadConfig(writeTempTOML(t, modeTOML("file", "hardlink")))
+	if err == nil || !strings.Contains(err.Error(), "ITEM") || !strings.Contains(err.Error(), "hardlink") {
+		t.Fatalf("expected error naming entry and bad mode, got %v", err)
+	}
+}
+
+func TestLoadConfig_TargetModeCopyDirectoryRejected(t *testing.T) {
+	_, err := LoadConfig(writeTempTOML(t, modeTOML("directory", "copy")))
+	if err == nil || !strings.Contains(err.Error(), "directory") {
+		t.Fatalf("expected copy on a directory entry to be rejected, got %v", err)
 	}
 }
