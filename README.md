@@ -41,7 +41,7 @@ Read a TOML config and create all symlinks:
 pipelink link input.toml
 ```
 
-Preview what would happen without creating anything:
+Preview what would happen without creating anything. Each target shows its mode (`symlink` or `copy`) and, for copies, whether the copy would change:
 
 ```bash
 pipelink link --dry-run input.toml
@@ -55,7 +55,9 @@ Check that all source files and directories exist, without creating symlinks:
 pipelink validate input.toml
 ```
 
-Exits with code 0 if all sources are present, 1 if any are missing.
+For entries with `target.mode = "copy"` (see [Copy mode](#copy-mode)), it also reports **stale copies**: targets that exist but differ from their source, or are still symlinks.
+
+Exits with code 0 if all sources are present and no copy is stale, 1 otherwise.
 
 ### `pipelink pull`
 
@@ -168,6 +170,34 @@ file      = "holdings.parquet"   # optional; defaults to the basename of uri
 - **link / validate.** A remote entry counts as present only once it is cached. Neither command touches the network, and `link` reports uncached entries as missing with a hint to run `pull`.
 - **Single files only.** Archive a directory (`tar`) before pushing it.
 
+### Copy mode
+
+A symlink only works where its source can be followed. When the target directory is itself shipped elsewhere (a git clone synced with an online LaTeX editor, a replication package to be zipped, a folder shared with a coauthor or synced by a tool that does not follow links), set `target.mode = "copy"` and `link` places a regular file there instead.
+
+For example, a paper kept in its own git repository under `writing/` embeds figures produced by the project's pipeline in `img/`. A symlink committed to that repository points outside it, so the remote build and collaborators who clone it get broken links. A copy works:
+
+```toml
+[MAIN_FIGURE.metadata]
+type         = "file"
+description  = "fig:main_result"
+generated_by = ["src/figures.py"]
+
+[MAIN_FIGURE.source]
+directory = "/abs/project/img"
+file      = "main_result.pdf"
+
+[MAIN_FIGURE.target]
+directory = "writing/img"
+file      = "main_result.pdf"
+mode      = "copy"        # "symlink" (default) or "copy"
+```
+
+- **Atomic and idempotent.** The source is copied to a temporary file in the target directory, then renamed into place, so a reader never sees a partial file. If the target already has the source's content (same size, then same sha256), it is left untouched: its mtime does not change, so make/Snakemake see no update and git sees no change. `link` reports each target as `copied` or `unchanged`.
+- **Symlinks are replaced.** A symlink at the target (e.g. created before the entry switched to copy mode) is replaced by a file; the source is never written through it.
+- **Permissions and times.** A copy takes the source's permission bits. Its mtime is the time of the copy, so build tools treat it as newer than its source.
+- **One way.** Edits made to a copy are overwritten by the next `link`, and `validate` reports them as stale until then.
+- **Types.** Copy mode works for `file`, `files` and `remote` entries (remote entries are copied from the cache). It is not supported for `directory` entries: list the files with `type = "files"` instead.
+
 ### Config reference
 
 **`metadata` (required)**
@@ -196,6 +226,7 @@ file      = "holdings.parquet"   # optional; defaults to the basename of uri
 |-------|------|-------------|
 | `directory` | string | Path to the target directory (relative to working directory, or absolute) |
 | `file` | string or string[] | Target filename(s). Defaults to source filenames (for `remote`, the basename of `uri`) if omitted |
+| `mode` | string | Optional: `"symlink"` (default) or `"copy"` to place a regular file (see [Copy mode](#copy-mode)). Not supported for `type = "directory"` |
 
 ## Output
 
@@ -236,7 +267,14 @@ rule link_inputs:
 
 Pipelink pairs well with [Nickel](https://nickel-lang.org/) for type-safe, validated configuration. Instead of writing TOML by hand, define links in a `.ncl` file with contracts that enforce correct structure, then export to TOML.
 
-A typical `input.ncl` in a project directory:
+The contract lives in this repository at [`nickel/link_contracts.ncl`](nickel/link_contracts.ncl) and is versioned with pipelink: each release attaches the matching copy. Vendor it into a project at the version you use:
+
+```bash
+curl -L -o utilities/config/nickel/link_contracts.ncl \
+  https://github.com/louloulibs/pipelink/releases/download/v0.3.0/link_contracts.ncl
+```
+
+[`nickel/example.ncl`](nickel/example.ncl) shows every entry type. A typical `input.ncl` in a project directory:
 
 ```nickel
 let link_contracts = import "../utilities/config/nickel/link_contracts.ncl" in
@@ -278,7 +316,7 @@ in
 |> serialize_records
 ```
 
-The `Link` contract validates each entry as one of three enum variants (`'file`, `'files`, `'dir`), and `serialize_records` flattens the structure into the TOML schema pipelink expects. Target filenames default to source filenames when omitted.
+The `Link` contract validates each entry as one of four enum variants (`'file`, `'files`, `'remote`, `'dir`), and `serialize_records` flattens the structure into the TOML schema pipelink expects. Target filenames default to source filenames when omitted. To copy instead of symlink, set `target = { directory = "writing/img", mode = "copy" }` on a `'file`, `'files` or `'remote` entry; the contract rejects `mode = "copy"` on `'dir`.
 
 Export to TOML and link in one step:
 

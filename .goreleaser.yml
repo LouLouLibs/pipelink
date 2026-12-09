@@ -30,6 +30,12 @@ archives:
 checksum:
   name_template: checksums.txt
 
+# The Nickel contract ships with each release so projects can pin the copy
+# matching their pipelink version.
+release:
+  extra_files:
+    - glob: ./nickel/link_contracts.ncl
+
 changelog:
   sort: asc
   filters:

@@ -64,10 +64,25 @@ func LinkPair(tgtPath, srcPath string) {
 	fmt.Fprintln(color.Error)
 }
 
-// DryRunNote prints the dry-run annotation.
-func DryRunNote() {
+// DryRunNote prints the dry-run annotation, followed by detail (the target
+// mode, and for copies whether the copy would change) if not empty.
+func DryRunNote(detail string) {
 	fmt.Fprintf(color.Error, "             (")
 	color.New(color.Underline).Fprintf(color.Error, "dry-run")
+	if detail != "" {
+		fmt.Fprintf(color.Error, ", %s", detail)
+	}
+	fmt.Fprintln(color.Error, ")")
+}
+
+// CopyNote prints what link did to a copy-mode target: "copied" or "unchanged".
+func CopyNote(status string) {
+	fmt.Fprintf(color.Error, "             (")
+	if status == "copied" {
+		green.Fprintf(color.Error, "%s", status)
+	} else {
+		dimItalic.Fprintf(color.Error, "%s", status)
+	}
 	fmt.Fprintln(color.Error, ")")
 }
 
@@ -87,12 +102,17 @@ func MissingWarning(missing []string) {
 	}
 }
 
-// Summary prints the final summary line.
-func Summary(created, skipped int) {
+// Summary prints the final summary line. Copy counts appear only when some
+// entries use copy mode.
+func Summary(created, copied, unchanged, skipped int) {
+	line := fmt.Sprintf("✓ %d links created", created)
+	if copied+unchanged > 0 {
+		line += fmt.Sprintf(", %d copied, %d unchanged", copied, unchanged)
+	}
 	if skipped == 0 {
-		green.Fprintf(color.Error, "✓ %d links created\n", created)
+		green.Fprintf(color.Error, "%s\n", line)
 	} else {
-		yellow.Fprintf(color.Error, "✓ %d links created, %d sources missing (skipped)\n", created, skipped)
+		yellow.Fprintf(color.Error, "%s, %d sources missing (skipped)\n", line, skipped)
 	}
 	fmt.Fprintln(color.Error)
 }

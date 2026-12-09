@@ -15,8 +15,8 @@ var dryRun bool
 
 var linkCmd = &cobra.Command{
 	Use:   "link <config.toml>",
-	Short: "Create symlinks from a TOML config file",
-	Long:  "Reads a TOML configuration and creates symbolic links for each entry, wiring up data dependencies between project directories.",
+	Short: "Create symlinks (or copies) from a TOML config file",
+	Long:  "Reads a TOML configuration and creates symbolic links for each entry, wiring up data dependencies between project directories. Entries with target.mode = \"copy\" get a regular file instead, rewritten only when its content differs from the source.",
 	Args:  cobra.ExactArgs(1),
 	RunE:  runLink,
 }
@@ -32,6 +32,64 @@ func resolveDir(base, dir string) string {
 		return dir
 	}
 	return filepath.Join(base, dir)
+}
+
+// linkCounts tallies what link did, for the summary.
+type linkCounts struct {
+	created, copied, unchanged int
+}
+
+// copyPlan describes, for --dry-run, what link would do to a copy-mode target.
+var copyPlan = map[linker.CopyState]string{
+	linker.CopyAbsent:  "copy: would copy",
+	linker.CopySymlink: "copy: would replace symlink",
+	linker.CopyStale:   "copy: would update",
+	linker.CopyCurrent: "copy: unchanged",
+}
+
+// materialize places one file target: a symlink, or a regular file when mode
+// is copy. With --dry-run it only reports what would happen. show controls
+// whether the per-pair note is printed (files entries show the first five).
+func materialize(mode, srcPath, tgtPath string, show bool, n *linkCounts) error {
+	if mode != config.ModeCopy {
+		if dryRun {
+			if show {
+				display.DryRunNote(config.ModeSymlink)
+			}
+			return nil
+		}
+		if err := linker.CreateSymlink(srcPath, tgtPath, "file"); err != nil {
+			return err
+		}
+		n.created++
+		return nil
+	}
+
+	if dryRun {
+		state, err := linker.CheckCopy(srcPath, tgtPath)
+		if err != nil {
+			return err
+		}
+		if show {
+			display.DryRunNote(copyPlan[state])
+		}
+		return nil
+	}
+	copied, err := linker.CopyFile(srcPath, tgtPath)
+	if err != nil {
+		return err
+	}
+	status := "unchanged"
+	if copied {
+		status = "copied"
+		n.copied++
+	} else {
+		n.unchanged++
+	}
+	if show {
+		display.CopyNote(status)
+	}
+	return nil
 }
 
 func runLink(cmd *cobra.Command, args []string) error {
@@ -84,7 +142,7 @@ func runLink(cmd *cobra.Command, args []string) error {
 	display.EntryCount(len(valid))
 
 	// Phase 2: process each valid entry
-	created := 0
+	var counts linkCounts
 	var linkErrors []error
 	for name, e := range valid {
 		headerType := e.Metadata.Type
@@ -115,15 +173,9 @@ func runLink(cmd *cobra.Command, args []string) error {
 			}
 
 			display.LinkPair(tgtPath, srcPath)
-			if dryRun {
-				display.DryRunNote()
-			} else {
-				if err := linker.CreateSymlink(srcPath, tgtPath, "file"); err != nil {
-					display.ErrorMsg(err.Error())
-					linkErrors = append(linkErrors, err)
-				} else {
-					created++
-				}
+			if err := materialize(e.Target.Mode, srcPath, tgtPath, true, &counts); err != nil {
+				display.ErrorMsg(err.Error())
+				linkErrors = append(linkErrors, err)
 			}
 
 		case "directory":
@@ -137,13 +189,13 @@ func runLink(cmd *cobra.Command, args []string) error {
 
 			display.LinkPair(tgtPath, srcPath)
 			if dryRun {
-				display.DryRunNote()
+				display.DryRunNote(config.ModeSymlink)
 			} else {
 				if err := linker.CreateSymlink(srcPath, tgtPath, "directory"); err != nil {
 					display.ErrorMsg(err.Error())
 					linkErrors = append(linkErrors, err)
 				} else {
-					created++
+					counts.created++
 				}
 			}
 
@@ -173,17 +225,9 @@ func runLink(cmd *cobra.Command, args []string) error {
 				if i < 5 {
 					display.LinkPair(tgtPath, srcPath)
 				}
-				if dryRun {
-					if i < 5 {
-						display.DryRunNote()
-					}
-				} else {
-					if err := linker.CreateSymlink(srcPath, tgtPath, "file"); err != nil {
-						display.ErrorMsg(err.Error())
-						linkErrors = append(linkErrors, err)
-					} else {
-						created++
-					}
+				if err := materialize(e.Target.Mode, srcPath, tgtPath, i < 5, &counts); err != nil {
+					display.ErrorMsg(err.Error())
+					linkErrors = append(linkErrors, err)
 				}
 			}
 			if len(srcFiles) > 5 {
@@ -196,10 +240,10 @@ func runLink(cmd *cobra.Command, args []string) error {
 
 	// Phase 3: print warnings and summary
 	display.MissingWarning(missing)
-	display.Summary(created, len(missing))
+	display.Summary(counts.created, counts.copied, counts.unchanged, len(missing))
 
 	if len(linkErrors) > 0 {
-		return fmt.Errorf("%d symlink(s) failed", len(linkErrors))
+		return fmt.Errorf("%d target(s) failed", len(linkErrors))
 	}
 	return nil
 }
