@@ -267,7 +267,14 @@ rule link_inputs:
 
 Pipelink pairs well with [Nickel](https://nickel-lang.org/) for type-safe, validated configuration. Instead of writing TOML by hand, define links in a `.ncl` file with contracts that enforce correct structure, then export to TOML.
 
-A typical `input.ncl` in a project directory:
+The contract lives in this repository at [`nickel/link_contracts.ncl`](nickel/link_contracts.ncl) and is versioned with pipelink: each release attaches the matching copy. Vendor it into a project at the version you use:
+
+```bash
+curl -L -o utilities/config/nickel/link_contracts.ncl \
+  https://github.com/louloulibs/pipelink/releases/download/v0.3.0/link_contracts.ncl
+```
+
+[`nickel/example.ncl`](nickel/example.ncl) shows every entry type. A typical `input.ncl` in a project directory:
 
 ```nickel
 let link_contracts = import "../utilities/config/nickel/link_contracts.ncl" in
@@ -309,7 +316,7 @@ in
 |> serialize_records
 ```
 
-The `Link` contract validates each entry as one of three enum variants (`'file`, `'files`, `'dir`), and `serialize_records` flattens the structure into the TOML schema pipelink expects. Target filenames default to source filenames when omitted.
+The `Link` contract validates each entry as one of four enum variants (`'file`, `'files`, `'remote`, `'dir`), and `serialize_records` flattens the structure into the TOML schema pipelink expects. Target filenames default to source filenames when omitted. To copy instead of symlink, set `target = { directory = "writing/img", mode = "copy" }` on a `'file`, `'files` or `'remote` entry; the contract rejects `mode = "copy"` on `'dir`.
 
 Export to TOML and link in one step:
 

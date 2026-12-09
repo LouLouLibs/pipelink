@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/louloulibs/pipelink/internal/config"
 )
 
 func TestIntegration_LinkCommand(t *testing.T) {
@@ -465,5 +467,37 @@ mode = "copy"
 	}
 	if out, err := run("validate", configPath); err != nil {
 		t.Fatalf("validate: %v\n%s", err, out)
+	}
+}
+
+// The Nickel contract shipped in nickel/ must export TOML that pipelink loads.
+func TestIntegration_NickelContract(t *testing.T) {
+	if _, err := exec.LookPath("nickel"); err != nil {
+		t.Skip("nickel not on PATH")
+	}
+	out, err := exec.Command("nickel", "export", "nickel/example.ncl", "--format", "toml").Output()
+	if err != nil {
+		t.Fatalf("nickel export: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "input.toml")
+	os.WriteFile(path, out, 0644)
+	entries, err := config.LoadConfig(path)
+	if err != nil {
+		t.Fatalf("pipelink cannot load the exported config: %v\n%s", err, out)
+	}
+	want := map[string]string{
+		"STATION_TEMPS": config.ModeSymlink,
+		"POPULATION":    config.ModeSymlink,
+		"MAIN_FIGURE":   config.ModeCopy,
+		"HOLDINGS":      config.ModeSymlink,
+		"SHAPEFILES":    config.ModeSymlink,
+	}
+	for name, mode := range want {
+		e, ok := entries[name]
+		if !ok {
+			t.Errorf("missing entry %s", name)
+		} else if e.Target.Mode != mode {
+			t.Errorf("%s: mode %q, want %q", name, e.Target.Mode, mode)
+		}
 	}
 }
